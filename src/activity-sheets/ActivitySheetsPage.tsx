@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { selectPuzzles } from './puzzleBank';
-import type { LogicPuzzle, Difficulty } from './types';
+import type { Puzzle, Difficulty, ActivityType } from './types';
 import PuzzleCard from './PuzzleCard';
 
 const ALL_THEMES = [
@@ -10,6 +10,12 @@ const ALL_THEMES = [
   { id: 'ocean',        label: 'Ocean' },
   { id: 'food',         label: 'Food' },
   { id: 'animals',      label: 'Animals' },
+  { id: 'pokemon',      label: 'Pokémon' },
+];
+
+const ACTIVITY_TYPES: { id: ActivityType; label: string }[] = [
+  { id: 'logic_puzzle', label: 'Logic Puzzles' },
+  { id: 'word_search',  label: 'Word Searches' },
 ];
 
 const COUNTS = [1, 2, 3, 4, 5, 6];
@@ -17,13 +23,20 @@ const COUNTS = [1, 2, 3, 4, 5, 6];
 export default function ActivitySheetsPage() {
   const [grade, setGrade] = useState(3);
   const [selectedThemes, setSelectedThemes] = useState<string[]>([]);
+  const [selectedTypes, setSelectedTypes] = useState<ActivityType[]>([]);
   const [count, setCount] = useState(3);
   const [difficulty, setDifficulty] = useState<Difficulty | ''>('');
-  const [puzzles, setPuzzles] = useState<LogicPuzzle[]>([]);
+  const [puzzles, setPuzzles] = useState<Puzzle[]>([]);
   const [searched, setSearched] = useState(false);
 
   function toggleTheme(id: string) {
     setSelectedThemes(prev =>
+      prev.includes(id) ? prev.filter(t => t !== id) : [...prev, id]
+    );
+  }
+
+  function toggleType(id: ActivityType) {
+    setSelectedTypes(prev =>
       prev.includes(id) ? prev.filter(t => t !== id) : [...prev, id]
     );
   }
@@ -33,7 +46,8 @@ export default function ActivitySheetsPage() {
       grade,
       themes: selectedThemes,
       count,
-      types: ['logic_puzzle'],
+      // Empty = any type (mirrors themes).
+      types: selectedTypes,
       difficulty: difficulty || undefined,
     });
     setPuzzles(selected);
@@ -76,6 +90,26 @@ export default function ActivitySheetsPage() {
                   onClick={() => toggleTheme(t.id)}
                   className={`px-3 py-1 rounded-full text-sm border transition-colors ${
                     selectedThemes.includes(t.id)
+                      ? 'bg-violet-600 text-white border-violet-600'
+                      : 'bg-white text-slate-600 border-slate-300 hover:border-violet-400'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Activity type */}
+          <div>
+            <p className="text-sm font-medium text-slate-700 mb-2">Activity type <span className="text-slate-400 font-normal">(pick any, or none for all)</span></p>
+            <div className="flex flex-wrap gap-2">
+              {ACTIVITY_TYPES.map(t => (
+                <button
+                  key={t.id}
+                  onClick={() => toggleType(t.id)}
+                  className={`px-3 py-1 rounded-full text-sm border transition-colors ${
+                    selectedTypes.includes(t.id)
                       ? 'bg-violet-600 text-white border-violet-600'
                       : 'bg-white text-slate-600 border-slate-300 hover:border-violet-400'
                   }`}

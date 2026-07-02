@@ -1,7 +1,10 @@
-import type { Puzzle, PuzzleQuery, SheetRequest, Difficulty } from './types'
+import type { Puzzle, PuzzleQuery, SheetRequest, Difficulty, WordPlacement } from './types'
 import rawBank from '../data/puzzles.json'
+import { wordSearchBank } from './wordSearch'
 
-const bank = rawBank as unknown as Puzzle[]
+// The published bank = hand-authored logic puzzles (JSON) + generated word
+// searches (derived deterministically from word lists). Both are validated.
+const bank: Puzzle[] = [...(rawBank as unknown as Puzzle[]), ...wordSearchBank]
 
 // ─── Schema validation ────────────────────────────────────────────────────────
 
@@ -26,7 +29,7 @@ export function validatePuzzle(p: unknown): ValidationError[] {
   }
 
   require('id', 'string', v => /^[a-z0-9-]+$/.test(v as string))
-  require('type', 'string', v => v === 'logic_puzzle')
+  require('type', 'string', v => v === 'logic_puzzle' || v === 'word_search')
   require('title', 'string')
   require('grade_min', 'number', v => (v as number) >= 1 && (v as number) <= 12)
   require('grade_max', 'number', v => (v as number) >= 1 && (v as number) <= 12)
@@ -35,6 +38,95 @@ export function validatePuzzle(p: unknown): ValidationError[] {
   require('verified_at', 'string', v => /^\d{4}-\d{2}-\d{2}/.test(v as string))
 
   if (!Array.isArray(puzzle.themes)) errors.push({ id, field: 'themes', message: 'Must be an array' })
+
+  if (puzzle.type === 'word_search') {
+    errors.push(...validateWordSearch(id, puzzle))
+  } else {
+    errors.push(...validateLogicFields(id, puzzle))
+  }
+
+  if (typeof puzzle.grade_min === 'number' && typeof puzzle.grade_max === 'number') {
+    if (puzzle.grade_min > puzzle.grade_max)
+      errors.push({ id, field: 'grade_min', message: 'grade_min must be ≤ grade_max' })
+  }
+
+  return errors
+}
+
+/** Directions used by the word-search generator, mirrored here for validation. */
+const WS_DELTAS: Record<string, [number, number]> = {
+  E: [0, 1], S: [1, 0], SE: [1, 1], NE: [-1, 1],
+  W: [0, -1], N: [-1, 0], SW: [1, -1], NW: [-1, -1],
+}
+
+/** Validates a word search: rectangular A–Z grid, and every placement actually
+ *  spells its listed word in the grid. This is the "solution verifies" guarantee. */
+function validateWordSearch(id: string, puzzle: Record<string, unknown>): ValidationError[] {
+  const errors: ValidationError[] = []
+
+  const grid = puzzle.grid
+  if (!Array.isArray(grid) || grid.length === 0 || !Array.isArray(grid[0])) {
+    errors.push({ id, field: 'grid', message: 'Must be a non-empty 2D array' })
+    return errors
+  }
+  const rows = grid.length
+  const cols = (grid[0] as unknown[]).length
+  for (let r = 0; r < rows; r++) {
+    const row = grid[r]
+    if (!Array.isArray(row) || row.length !== cols) {
+      errors.push({ id, field: `grid[${r}]`, message: 'Grid must be rectangular' })
+      continue
+    }
+    for (const cell of row as unknown[]) {
+      if (typeof cell !== 'string' || !/^[A-Z]$/.test(cell)) {
+        errors.push({ id, field: `grid[${r}]`, message: 'Cells must be single A–Z letters' })
+        break
+      }
+    }
+  }
+
+  if (!Array.isArray(puzzle.words) || (puzzle.words as unknown[]).length === 0) {
+    errors.push({ id, field: 'words', message: 'Must be a non-empty array' })
+  }
+
+  if (!Array.isArray(puzzle.placements) || (puzzle.placements as unknown[]).length === 0) {
+    errors.push({ id, field: 'placements', message: 'Must be a non-empty array' })
+    return errors
+  }
+
+  const words = Array.isArray(puzzle.words) ? (puzzle.words as string[]) : []
+  const cells = grid as string[][]
+  for (const [i, p] of (puzzle.placements as WordPlacement[]).entries()) {
+    const field = `placements[${i}]`
+    const delta = WS_DELTAS[p.dir]
+    if (!delta) { errors.push({ id, field, message: `Unknown direction "${p.dir}"` }); continue }
+    if (!words.includes(p.word)) { errors.push({ id, field, message: `"${p.word}" not in words list` }); continue }
+    const [dr, dc] = delta
+    let spelled = ''
+    let inBounds = true
+    for (let k = 0; k < p.word.length; k++) {
+      const r = p.row + dr * k
+      const c = p.col + dc * k
+      if (r < 0 || r >= rows || c < 0 || c >= cols) { inBounds = false; break }
+      spelled += cells[r]?.[c] ?? ''
+    }
+    if (!inBounds) errors.push({ id, field, message: `"${p.word}" runs off the grid` })
+    else if (spelled !== p.word) errors.push({ id, field, message: `Grid spells "${spelled}", expected "${p.word}"` })
+  }
+
+  // Every listed word must have a placement.
+  const placedWords = new Set((puzzle.placements as WordPlacement[]).map(p => p.word))
+  for (const w of words) {
+    if (!placedWords.has(w)) errors.push({ id, field: 'words', message: `"${w}" has no placement` })
+  }
+
+  return errors
+}
+
+/** Validates logic-puzzle-specific fields (entities, categories, clues, solution). */
+function validateLogicFields(id: string, puzzle: Record<string, unknown>): ValidationError[] {
+  const errors: ValidationError[] = []
+
   if (!Array.isArray(puzzle.entities) || (puzzle.entities as unknown[]).length < 2)
     errors.push({ id, field: 'entities', message: 'Must be an array with ≥2 items' })
   if (!Array.isArray(puzzle.clues) || (puzzle.clues as unknown[]).length === 0)
@@ -75,11 +167,6 @@ export function validatePuzzle(p: unknown): ValidationError[] {
       if (unique.size !== vals.length || assigned.length !== vals.length)
         errors.push({ id, field: `solution.${cat}`, message: 'Category values must appear exactly once each' })
     }
-  }
-
-  if (typeof puzzle.grade_min === 'number' && typeof puzzle.grade_max === 'number') {
-    if (puzzle.grade_min > puzzle.grade_max)
-      errors.push({ id, field: 'grade_min', message: 'grade_min must be ≤ grade_max' })
   }
 
   return errors
